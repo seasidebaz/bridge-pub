@@ -1,0 +1,822 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>URLBridge — Multi-Auth GET-to-POST Image Proxy</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #171a21;
+      --border: #2a303c;
+      --text: #e6e9ef;
+      --muted: #98a2b3;
+      --accent: #5b9cf6;
+      --ok: #3fb950;
+      --err: #f85149;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 16px;
+      font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: var(--bg); color: var(--text);
+    }
+    main { max-width: 920px; margin: 0 auto; display: grid; gap: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px;
+    }
+    h1, h2 { margin: 0 0 10px; font-weight: 600; }
+    h1 { font-size: 18px; }
+    h2 { font-size: 14px; color: var(--accent); }
+    p, label { color: var(--muted); font-size: 13px; }
+    pre {
+      margin: 0; padding: 12px; border-radius: 8px;
+      background: #0b0d11; border: 1px solid var(--border);
+      overflow-x: auto; white-space: pre-wrap; word-break: break-word;
+    }
+    .ok { color: var(--ok); }
+    .err { color: var(--err); }
+    .grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    input, select, button, textarea {
+      width: 100%; padding: 9px 10px; border-radius: 6px;
+      border: 1px solid var(--border); background: #0b0d11;
+      color: var(--text); font: inherit; font-size: 13px;
+    }
+    button {
+      background: var(--accent); color: #08101c; font-weight: 600;
+      border: none; cursor: pointer;
+    }
+    button.secondary { background: #262c38; color: var(--text); border: 1px solid var(--border); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .btn-row button { width: auto; }
+    #preview-img {
+      max-width: 100%; max-height: 420px; display: none;
+      border-radius: 6px; border: 1px solid var(--border); margin-top: 10px;
+    }
+    progress { width: 100%; height: 10px; margin-top: 8px; }
+    .warn { color: #f0b429; font-size: 12px; }
+    .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+    .out-box { margin-top: 12px; display: grid; gap: 10px; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>URLBridge</h1>
+    <p>Static GitHub Pages GET-only image receiver, processor, and single-POST relay dispatcher with named multi-token auth.</p>
+    <pre id="json-out">{ "ready": true }</pre>
+    <img id="preview-img" alt="Active working image">
+    <p id="preview-meta"></p>
+  </div>
+
+  <div class="card" id="setup-card">
+    <h2>1. Multi-User Auth Token &amp; Hash Generator</h2>
+    <p>Runs 100% locally in your browser. Generate a separate token for each caller (e.g. <code>owner</code>, <code>meep</code>) so you can revoke one without touching anyone else.</p>
+    <div class="grid">
+      <label>Caller label (A–Z, 0–9, _, -)
+        <input id="label-input" type="text" value="owner" placeholder="e.g. owner or meep" autocapitalize="none" autocorrect="off" spellcheck="false">
+      </label>
+      <label>Secret token (plaintext — keep private)
+        <input id="hash-input" type="text" placeholder="Tap Generate Random or type a secret" autocapitalize="none" autocorrect="off" spellcheck="false">
+      </label>
+      <label>SHA-256 hex digest (safe for public repo)
+        <input id="hash-output" type="text" readonly placeholder="Will appear here">
+      </label>
+    </div>
+    <div class="btn-row">
+      <button id="btn-gen-token">Generate Random Token</button>
+      <button id="btn-copy-plain" class="secondary">Copy Plaintext Token</button>
+      <button id="btn-add-entry" class="secondary">Add to Snippet Helper</button>
+      <button id="btn-clear-helper" class="secondary">Clear Helper</button>
+    </div>
+    <p id="helper-status" class="hint"></p>
+
+    <div class="out-box" id="helper-outputs" style="display:none;">
+      <label>Paste inside <code>AUTHORISED_TOKENS</code> in <code>index.html</code> (hashes only):
+        <textarea id="hashes-snippet" rows="4" readonly></textarea>
+      </label>
+      <div class="btn-row">
+        <button id="btn-copy-hashes" class="secondary">Copy index.html Hash Lines</button>
+      </div>
+      <label>Paste into Cloudflare secret <code>PROXY_AUTH_TOKENS</code> (plaintext JSON — never commit!):
+        <textarea id="cf-json-snippet" rows="3" readonly></textarea>
+      </label>
+      <div class="btn-row">
+        <button id="btn-copy-cf-json" class="secondary">Copy Cloudflare JSON Secret</button>
+      </div>
+    </div>
+    <p id="config-status" class="warn"></p>
+  </div>
+
+  <div class="card" id="sender-card">
+    <h2>2. Built-in Chunked GET Sender / Tester</h2>
+    <p>Slices a local image into Base64URL chunks and replays sequential same-origin GET URLs via a hidden iframe (or exports the URL list for external replay).</p>
+    <div class="grid">
+      <label>Image file <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+      <label>Auth token <input id="sender-token" type="password" placeholder="Any authorised caller token"></label>
+      <label>Chunk size (chars) <input id="chunk-size" type="number" value="1400" min="200" max="8000"></label>
+      <label>Post-upload ops (query) <input id="post-ops" type="text" value="w=800&greyscale=1&wm=URLBridge" placeholder="e.g. w=800&rotate=90"></label>
+    </div>
+    <div class="btn-row">
+      <button id="btn-run-iframe">Run Chunked GET Sequence</button>
+      <button id="btn-export-urls" class="secondary">Generate URL List</button>
+      <button id="btn-clear-all" class="secondary">Clear Stored Data</button>
+    </div>
+    <progress id="send-progress" value="0" max="100"></progress>
+    <p id="send-log"></p>
+    <textarea id="url-dump" rows="6" style="display:none; margin-top:8px;" readonly></textarea>
+  </div>
+</main>
+
+<iframe id="runner-frame" style="display:none" title="GET chunk runner"></iframe>
+
+<script>
+(() => {
+  'use strict';
+
+  // === CONFIGURATION ===
+  // 1. Add one entry per caller using SHA-256 hex digests ONLY (never plaintext tokens).
+  //    Revoke a caller by deleting their line and committing.
+  const AUTHORISED_TOKENS = {
+    // 'owner': 'paste-64-char-sha256-hex-digest-here',
+    // 'meep': 'paste-64-char-sha256-hex-digest-here',
+  };
+  // 2. Allow-list of HTTPS relay origins permitted for internal POST via op=post (no trailing slash).
+  const ALLOWED_RELAY_ORIGINS = [
+    // 'https://urlbridge-relay.your-subdomain.workers.dev'
+  ];
+  const MAX_CHUNK_LEN = 8000;
+  const MAX_CHUNKS = 5000;
+  const MAX_IMAGE_DIM = 4096;
+  const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+  const MIME_EXT = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+    'image/gif': 'gif'
+  };
+
+  // === INDEXEDDB HELPERS ===
+  let dbPromise = null;
+  function openDB() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open('urlbridge_db', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('uploads')) db.createObjectStore('uploads', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return dbPromise;
+  }
+  const idbGet = (store, key) => openDB().then(db => new Promise((res, rej) => {
+    const req = db.transaction(store, 'readonly').objectStore(store).get(key);
+    req.onsuccess = () => res(req.result ?? null);
+    req.onerror = () => rej(req.error);
+  }));
+  const idbPut = (store, val) => openDB().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(val);
+    tx.oncomplete = () => res(val);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error || new Error('IndexedDB transaction aborted'));
+  }));
+  const idbDel = (store, key) => openDB().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).delete(key);
+    tx.oncomplete = () => res(true);
+    tx.onerror = () => rej(tx.error);
+  }));
+  const idbClear = (store) => openDB().then(db => new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).clear();
+    tx.oncomplete = () => res(true);
+    tx.onerror = () => rej(tx.error);
+  }));
+
+  // === CRYPTO, AUTH & ENCODING HELPERS ===
+  async function sha256Hex(str) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  function randomTokenHex(byteLen = 32) {
+    const arr = new Uint8Array(byteLen);
+    crypto.getRandomValues(arr);
+    return [...arr].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  function safeEq(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+  }
+  function isValidLabel(label) {
+    return /^[A-Za-z0-9_-]{1,32}$/.test(label || '');
+  }
+  function getConfiguredHashes() {
+    const entries = [];
+    for (const [label, digest] of Object.entries(AUTHORISED_TOKENS)) {
+      if (isValidLabel(label) && typeof digest === 'string' && /^[a-f0-9]{64}$/i.test(digest)) {
+        entries.push([label, digest.toLowerCase()]);
+      }
+    }
+    return entries;
+  }
+  async function resolveCaller(token) {
+    const entries = getConfiguredHashes();
+    if (!entries.length) {
+      return { ok: false, error: 'AUTHORISED_TOKENS is empty — add at least one SHA-256 digest in index.html.' };
+    }
+    if (!token) {
+      return { ok: false, error: 'Unauthorised: missing or invalid token.' };
+    }
+    const incomingDigest = await sha256Hex(token);
+    let matchedCaller = null;
+    // Always iterate through every entry so match timing does not leak label position
+    for (const [label, expectedDigest] of entries) {
+      if (safeEq(incomingDigest, expectedDigest)) matchedCaller = label;
+    }
+    if (!matchedCaller) {
+      return { ok: false, error: 'Unauthorised: missing or invalid token.' };
+    }
+    return { ok: true, caller: matchedCaller };
+  }
+  function uint8ToB64(bytes) {
+    let bin = '';
+    const slice = 0x8000;
+    for (let i = 0; i < bytes.length; i += slice) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + slice));
+    }
+    return btoa(bin);
+  }
+  function uint8ToB64Url(bytes) {
+    return uint8ToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64UrlToUint8(b64u) {
+    let b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function isValidId(id) {
+    return /^[A-Za-z0-9_-]{1,64}$/.test(id || '');
+  }
+  function normaliseOrigin(urlStr) {
+    try {
+      return new URL(urlStr).origin;
+    } catch {
+      return '';
+    }
+  }
+  function isAllowedRelay(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      const okProto = u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'));
+      const allowed = ALLOWED_RELAY_ORIGINS.map(normaliseOrigin).filter(Boolean);
+      return okProto && allowed.includes(u.origin);
+    } catch {
+      return false;
+    }
+  }
+  function inferMimeFromName(name, fallback = 'image/png') {
+    const ext = (name || '').split('.').pop().toLowerCase();
+    if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+    if (ext === 'png') return 'image/png';
+    if (ext === 'webp') return 'image/webp';
+    if (ext === 'gif') return 'image/gif';
+    return fallback;
+  }
+  const clamp = (n, min, max, fallback) => {
+    const v = Number(n);
+    return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+  };
+  async function copyText(text, statusEl, label) {
+    if (!text) {
+      statusEl.textContent = `Nothing to copy for ${label}.`;
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      statusEl.textContent = `Copied ${label}.`;
+    } catch {
+      statusEl.textContent = `Auto-copy blocked — tap and hold the ${label} box to copy manually.`;
+    }
+  }
+
+  // === UI & RESPONSE HELPERS ===
+  const outEl = document.getElementById('json-out');
+  const previewImg = document.getElementById('preview-img');
+  const previewMeta = document.getElementById('preview-meta');
+  let activeObjUrl = null;
+  let activeCaller = null;
+
+  function emit(result) {
+    const payload = activeCaller ? { ...result, caller: activeCaller } : result;
+    outEl.textContent = JSON.stringify(payload, null, 2);
+    outEl.className = payload.ok ? 'ok' : 'err';
+    if (window.parent !== window && window.location.origin !== 'null') {
+      window.parent.postMessage({ source: 'urlbridge', ...payload }, window.location.origin);
+    }
+  }
+
+  async function renderPreview() {
+    const rec = await idbGet('images', 'current');
+    if (!rec) {
+      previewImg.style.display = 'none';
+      previewMeta.textContent = 'No active image stored yet.';
+      return null;
+    }
+    if (activeObjUrl) URL.revokeObjectURL(activeObjUrl);
+    activeObjUrl = URL.createObjectURL(rec.blob);
+    previewImg.src = activeObjUrl;
+    previewImg.style.display = 'block';
+    previewMeta.textContent = `${rec.name} — ${rec.width}×${rec.height} px, ${rec.mime}, ${(rec.blob.size / 1024).toFixed(1)} KB`;
+    return rec;
+  }
+
+  // === CORE OPERATIONS ===
+  async function assembleUpload(id) {
+    const rec = await idbGet('uploads', id);
+    if (!rec) return { ok: false, error: `Upload session '${id}' not found.` };
+    const missing = [];
+    const parts = [];
+    for (let i = 0; i < rec.total; i++) {
+      if (rec.chunks[i] === undefined) missing.push(i);
+      else parts.push(rec.chunks[i]);
+    }
+    if (missing.length) {
+      return {
+        ok: false, op: 'assemble', id, error: 'Missing chunks.',
+        received: rec.total - missing.length, total: rec.total, missing: missing.slice(0, 30)
+      };
+    }
+    try {
+      const bytes = b64UrlToUint8(parts.join(''));
+      const mime = ALLOWED_MIMES.has(rec.mime) ? rec.mime : 'image/png';
+      const ext = MIME_EXT[mime] || 'png';
+      const blob = new Blob([bytes], { type: mime });
+      const bmp = await createImageBitmap(blob);
+      const width = bmp.width, height = bmp.height;
+      bmp.close();
+      await idbPut('images', {
+        id: 'current', blob, mime,
+        name: rec.name || `${id}.${ext}`,
+        width, height, updatedAt: Date.now()
+      });
+      await renderPreview();
+      return { ok: true, op: 'assemble', id, width, height, mime, bytes: blob.size };
+    } catch (err) {
+      return { ok: false, op: 'assemble', id, error: `Decode failed: ${err.message}` };
+    }
+  }
+
+  async function transformImage(p) {
+    const cur = await idbGet('images', 'current');
+    if (!cur) return { ok: false, op: 'transform', error: 'No active image. Run assemble first.' };
+
+    const bmp = await createImageBitmap(cur.blob);
+    const reqW = p.get('w') ? clamp(p.get('w'), 1, MAX_IMAGE_DIM, bmp.width) : null;
+    const reqH = p.get('h') ? clamp(p.get('h'), 1, MAX_IMAGE_DIM, bmp.height) : null;
+
+    let drawW = bmp.width, drawH = bmp.height;
+    if (reqW && reqH) { drawW = Math.round(reqW); drawH = Math.round(reqH); }
+    else if (reqW) { drawW = Math.round(reqW); drawH = Math.max(1, Math.round(bmp.height * (reqW / bmp.width))); }
+    else if (reqH) { drawH = Math.round(reqH); drawW = Math.max(1, Math.round(bmp.width * (reqH / bmp.height))); }
+
+    const angle = ((Number(p.get('rotate')) || 0) % 360 + 360) % 360;
+    const rad = angle * Math.PI / 180;
+    const outW = Math.min(MAX_IMAGE_DIM, Math.max(1, Math.round(Math.abs(drawW * Math.cos(rad)) + Math.abs(drawH * Math.sin(rad)))));
+    const outH = Math.min(MAX_IMAGE_DIM, Math.max(1, Math.round(Math.abs(drawW * Math.sin(rad)) + Math.abs(drawH * Math.cos(rad)))));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW; canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+
+    const filters = [];
+    if (p.get('greyscale') === '1' || p.get('grayscale') === '1') filters.push('grayscale(100%)');
+    if (p.get('invert') === '1') filters.push('invert(100%)');
+    if (p.get('blur')) filters.push(`blur(${clamp(p.get('blur'), 0, 50, 0)}px)`);
+    if (p.get('brightness')) filters.push(`brightness(${clamp(p.get('brightness'), 0, 300, 100)}%)`);
+    if (p.get('contrast')) filters.push(`contrast(${clamp(p.get('contrast'), 0, 300, 100)}%)`);
+    ctx.filter = filters.length ? filters.join(' ') : 'none';
+
+    const flip = (p.get('flip') || '').toLowerCase();
+    ctx.save();
+    ctx.translate(outW / 2, outH / 2);
+    ctx.rotate(rad);
+    ctx.scale(flip === 'h' ? -1 : 1, flip === 'v' ? -1 : 1);
+    ctx.drawImage(bmp, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+    ctx.filter = 'none';
+    bmp.close();
+
+    const wm = p.get('wm') || p.get('caption');
+    if (wm) {
+      const fontSize = Math.max(14, Math.round(outW / 24));
+      const pad = Math.round(fontSize * 0.6);
+      const barH = fontSize + pad * 2;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+      ctx.fillRect(0, outH - barH, outW, barH);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `600 ${fontSize}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(wm.slice(0, 120), outW / 2, outH - barH / 2, outW - pad * 2);
+    }
+
+    const reqFmt = p.get('format');
+    const outMime = ALLOWED_MIMES.has(reqFmt) ? reqFmt : (ALLOWED_MIMES.has(cur.mime) ? cur.mime : 'image/png');
+    const quality = clamp(p.get('q'), 0.1, 1.0, 0.88);
+    const outBlob = await new Promise(res => canvas.toBlob(res, outMime, quality));
+    if (!outBlob) return { ok: false, op: 'transform', error: 'Canvas export failed.' };
+
+    await idbPut('images', {
+      id: 'current', blob: outBlob, mime: outMime,
+      name: cur.name, width: outW, height: outH, updatedAt: Date.now()
+    });
+    await renderPreview();
+    return { ok: true, op: 'transform', width: outW, height: outH, mime: outMime, bytes: outBlob.size, filters };
+  }
+
+  // Inbound request to index.html is GET-only; internal relay hop to Worker uses a single POST.
+  async function dispatchPost(p, token) {
+    const cur = await idbGet('images', 'current');
+    if (!cur) return { ok: false, op: 'post', error: 'No active image to post.' };
+
+    const target = (p.get('target') || 'dryrun').toLowerCase();
+    const caption = p.get('caption') || '';
+    const bytes = new Uint8Array(await cur.blob.arrayBuffer());
+    if (!bytes.byteLength) return { ok: false, op: 'post', error: 'Active image is empty.' };
+    const imageBase64 = uint8ToB64(bytes);
+
+    if (target === 'dryrun') {
+      return {
+        ok: true, op: 'post', mode: 'dryrun',
+        payloadPreview: {
+          target: 'webhook|instagram|x', caption,
+          mime: cur.mime, name: cur.name, imageBytes: bytes.length,
+          imageBase64: imageBase64.slice(0, 64) + `... (${imageBase64.length} chars)`
+        }
+      };
+    }
+
+    const defaultOrigin = normaliseOrigin(ALLOWED_RELAY_ORIGINS[0] || '');
+    const defaultEndpoint = defaultOrigin ? `${defaultOrigin}/dispatch` : '';
+    const endpoint = p.get('endpoint') || defaultEndpoint;
+    if (!endpoint || !isAllowedRelay(endpoint)) {
+      return { ok: false, op: 'post', error: 'Endpoint missing or not in ALLOWED_RELAY_ORIGINS.' };
+    }
+
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Proxy-Token': token
+      },
+      body: JSON.stringify({
+        target,
+        caption,
+        mime: cur.mime,
+        name: cur.name || `upload.${MIME_EXT[cur.mime] || 'jpg'}`,
+        imageBase64
+      })
+    });
+    const text = await resp.text();
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { parsed = { raw: text.slice(0, 500) }; }
+    return {
+      ok: resp.ok && Boolean(parsed?.ok ?? resp.ok),
+      op: 'post',
+      target,
+      status: resp.status,
+      upstream: parsed
+    };
+  }
+
+  async function handleQueryString() {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.toString()) {
+      await renderPreview();
+      return;
+    }
+
+    // Immediately strip token and chunk payloads from the browser address bar
+    history.replaceState(null, '', window.location.pathname);
+
+    const token = params.get('token') || '';
+    const auth = await resolveCaller(token);
+    if (!auth.ok) {
+      return emit({ ok: false, error: auth.error });
+    }
+    activeCaller = auth.caller;
+
+    const op = (params.get('op') || '').toLowerCase();
+    try {
+      switch (op) {
+        case 'init': {
+          const id = params.get('id');
+          const total = parseInt(params.get('total'), 10);
+          const mime = params.get('mime') || 'image/png';
+          const ext = MIME_EXT[mime] || 'png';
+          if (!isValidId(id)) return emit({ ok: false, op, error: 'Invalid session id.' });
+          if (!Number.isInteger(total) || total < 1 || total > MAX_CHUNKS) return emit({ ok: false, op, error: 'Invalid total chunk count.' });
+          if (!ALLOWED_MIMES.has(mime)) return emit({ ok: false, op, error: 'Unsupported MIME type.' });
+          await idbPut('uploads', {
+            id, total, mime,
+            name: (params.get('name') || `${id}.${ext}`).slice(0, 80),
+            chunks: {}, createdAt: Date.now()
+          });
+          return emit({ ok: true, op, id, total, mime });
+        }
+        case 'chunk': {
+          const id = params.get('id');
+          const idx = parseInt(params.get('idx'), 10);
+          const data = params.get('data') || '';
+          if (!isValidId(id)) return emit({ ok: false, op, error: 'Invalid session id.' });
+          if (!/^[A-Za-z0-9\-_]+$/.test(data) || data.length > MAX_CHUNK_LEN) {
+            return emit({ ok: false, op, error: 'Invalid Base64URL chunk data or exceeds MAX_CHUNK_LEN.' });
+          }
+          let rec = await idbGet('uploads', id);
+          if (!rec) {
+            const total = parseInt(params.get('total'), 10);
+            const rawMime = params.get('mime') || 'image/png';
+            const mime = ALLOWED_MIMES.has(rawMime) ? rawMime : 'image/png';
+            const ext = MIME_EXT[mime] || 'png';
+            if (!Number.isInteger(total) || total < 1 || total > MAX_CHUNKS) {
+              return emit({ ok: false, op, error: `Session '${id}' not initialised (run op=init or include total=N).` });
+            }
+            rec = {
+              id, total, mime,
+              name: (params.get('name') || `${id}.${ext}`).slice(0, 80),
+              chunks: {}, createdAt: Date.now()
+            };
+          }
+          if (!Number.isInteger(idx) || idx < 0 || idx >= rec.total) {
+            return emit({ ok: false, op, error: `Chunk index ${idx} out of range 0..${rec.total - 1}.` });
+          }
+          rec.chunks[idx] = data;
+          await idbPut('uploads', rec);
+          const received = Object.keys(rec.chunks).length;
+          if (params.get('auto') === '1' && received === rec.total) {
+            return emit(await assembleUpload(id));
+          }
+          return emit({ ok: true, op, id, idx, received, total: rec.total });
+        }
+        case 'assemble': {
+          const id = params.get('id');
+          if (!isValidId(id)) return emit({ ok: false, op, error: 'Invalid session id.' });
+          return emit(await assembleUpload(id));
+        }
+        case 'status': {
+          const id = params.get('id');
+          const cur = await idbGet('images', 'current');
+          const upload = id ? await idbGet('uploads', id) : null;
+          let uploadInfo = null;
+          if (upload) {
+            const missing = [];
+            for (let i = 0; i < upload.total; i++) if (upload.chunks[i] === undefined) missing.push(i);
+            uploadInfo = {
+              id: upload.id,
+              received: upload.total - missing.length,
+              total: upload.total,
+              missing: missing.slice(0, 30)
+            };
+          }
+          return emit({
+            ok: true, op, upload: uploadInfo,
+            activeImage: cur ? { name: cur.name, width: cur.width, height: cur.height, mime: cur.mime, bytes: cur.blob.size } : null
+          });
+        }
+        case 'transform':
+          return emit(await transformImage(params));
+        case 'preview': {
+          const rec = await renderPreview();
+          return emit(rec ? { ok: true, op, width: rec.width, height: rec.height, mime: rec.mime, bytes: rec.blob.size } : { ok: false, op, error: 'No active image.' });
+        }
+        case 'download': {
+          const cur = await idbGet('images', 'current');
+          if (!cur) return emit({ ok: false, op, error: 'No active image.' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(cur.blob);
+          a.download = cur.name || `image.${MIME_EXT[cur.mime] || 'png'}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+          return emit({ ok: true, op, name: a.download });
+        }
+        case 'post':
+          return emit(await dispatchPost(params, token));
+        case 'clear': {
+          if (params.get('all') === '1') {
+            await idbClear('uploads');
+            await idbClear('images');
+            await renderPreview();
+            return emit({ ok: true, op, cleared: 'all' });
+          }
+          const id = params.get('id');
+          if (!isValidId(id)) return emit({ ok: false, op, error: 'Pass id=<session> or all=1.' });
+          await idbDel('uploads', id);
+          return emit({ ok: true, op, cleared: id });
+        }
+        case 'help':
+          return emit({
+            ok: true, op,
+            ops: ['init', 'chunk', 'assemble', 'status', 'transform', 'preview', 'download', 'post', 'clear'],
+            note: 'Every inbound call is GET-only with token=<secret> and no custom headers. Chunks must be unpadded Base64URL.'
+          });
+        default:
+          return emit({ ok: false, error: `Unknown op '${op}'. Use op=help.` });
+      }
+    } catch (err) {
+      return emit({ ok: false, op, error: err.message });
+    }
+  }
+
+  // === SETUP & MULTI-AUTH HELPER ===
+  const cfgStatus = document.getElementById('config-status');
+  const configured = getConfiguredHashes();
+  if (!configured.length) {
+    cfgStatus.textContent = '⚠ AUTHORISED_TOKENS is empty — generate tokens above and paste the hash lines into index.html before sending requests.';
+  } else {
+    cfgStatus.textContent = `✓ ${configured.length} authorised caller(s) configured: ${configured.map(([l]) => l).join(', ')}.`;
+    cfgStatus.style.color = 'var(--ok)';
+  }
+
+  const labelInput = document.getElementById('label-input');
+  const hashInput = document.getElementById('hash-input');
+  const hashOutput = document.getElementById('hash-output');
+  const helperStatus = document.getElementById('helper-status');
+  const helperOutputs = document.getElementById('helper-outputs');
+  const hashesSnippet = document.getElementById('hashes-snippet');
+  const cfJsonSnippet = document.getElementById('cf-json-snippet');
+  const stagedTokens = new Map(); // in-memory only; never persisted or transmitted
+
+  function renderHelperOutputs() {
+    if (!stagedTokens.size) {
+      helperOutputs.style.display = 'none';
+      hashesSnippet.value = '';
+      cfJsonSnippet.value = '';
+      return;
+    }
+    const hashLines = [];
+    const plainObj = {};
+    for (const [lbl, entry] of stagedTokens.entries()) {
+      hashLines.push(`    '${lbl}': '${entry.digest}',`);
+      plainObj[lbl] = entry.plain;
+    }
+    hashesSnippet.value = hashLines.join('\n');
+    cfJsonSnippet.value = JSON.stringify(plainObj);
+    helperOutputs.style.display = 'grid';
+  }
+
+  hashInput.addEventListener('input', async (e) => {
+    const val = e.target.value;
+    hashOutput.value = val ? await sha256Hex(val) : '';
+  });
+
+  document.getElementById('btn-gen-token').addEventListener('click', async () => {
+    const tok = randomTokenHex(32);
+    hashInput.value = tok;
+    hashOutput.value = await sha256Hex(tok);
+    helperStatus.textContent = 'Generated a 64-char random token locally. Copy/save it, then tap Add to Snippet Helper.';
+  });
+
+  document.getElementById('btn-copy-plain').addEventListener('click', () => {
+    copyText(hashInput.value.trim(), helperStatus, 'plaintext token');
+  });
+
+  document.getElementById('btn-add-entry').addEventListener('click', async () => {
+    const label = labelInput.value.trim();
+    const plain = hashInput.value.trim();
+    if (!isValidLabel(label)) {
+      helperStatus.textContent = 'Label must be 1–32 chars using letters, numbers, _ or -.';
+      return;
+    }
+    if (!plain) {
+      helperStatus.textContent = 'Generate or enter a secret token first.';
+      return;
+    }
+    const digest = await sha256Hex(plain);
+    hashOutput.value = digest;
+    stagedTokens.set(label, { plain, digest });
+    renderHelperOutputs();
+    helperStatus.textContent = `Added '${label}' (${stagedTokens.size} caller(s) in helper). Change label (e.g. meep) to add another.`;
+  });
+
+  document.getElementById('btn-clear-helper').addEventListener('click', () => {
+    stagedTokens.clear();
+    hashInput.value = '';
+    hashOutput.value = '';
+    renderHelperOutputs();
+    helperStatus.textContent = 'Cleared helper values from memory.';
+  });
+
+  document.getElementById('btn-copy-hashes').addEventListener('click', () => {
+    copyText(hashesSnippet.value, helperStatus, 'index.html hash lines');
+  });
+
+  document.getElementById('btn-copy-cf-json').addEventListener('click', () => {
+    copyText(cfJsonSnippet.value, helperStatus, 'PROXY_AUTH_TOKENS JSON');
+  });
+
+  // === SENDER CONSOLE ===
+  async function buildUrls() {
+    const file = document.getElementById('file-input').files[0];
+    const token = document.getElementById('sender-token').value;
+    const chunkSize = clamp(document.getElementById('chunk-size').value, 200, MAX_CHUNK_LEN, 1400);
+    const postOps = document.getElementById('post-ops').value.trim();
+    if (!file) throw new Error('Select an image file first.');
+    if (!token) throw new Error('Enter your auth token.');
+
+    const base = window.location.origin + window.location.pathname;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const b64u = uint8ToB64Url(bytes);
+    const chunks = [];
+    for (let i = 0; i < b64u.length; i += chunkSize) chunks.push(b64u.slice(i, i + chunkSize));
+    const id = 'up_' + Date.now().toString(36);
+    const encTok = encodeURIComponent(token);
+    const mime = ALLOWED_MIMES.has(file.type) ? file.type : inferMimeFromName(file.name, 'image/png');
+
+    const urls = [
+      `${base}?token=${encTok}&op=init&id=${id}&total=${chunks.length}&mime=${encodeURIComponent(mime)}&name=${encodeURIComponent(file.name)}`
+    ];
+    chunks.forEach((c, idx) => {
+      urls.push(`${base}?token=${encTok}&op=chunk&id=${id}&idx=${idx}&data=${c}`);
+    });
+    urls.push(`${base}?token=${encTok}&op=assemble&id=${id}`);
+    if (postOps) urls.push(`${base}?token=${encTok}&op=transform&${postOps}`);
+    return { urls, totalBytes: bytes.length, chunkCount: chunks.length };
+  }
+
+  document.getElementById('btn-export-urls').addEventListener('click', async () => {
+    try {
+      const { urls, totalBytes, chunkCount } = await buildUrls();
+      const dump = document.getElementById('url-dump');
+      dump.style.display = 'block';
+      dump.value = urls.join('\n');
+      document.getElementById('send-log').textContent = `Generated ${urls.length} GET URLs (${chunkCount} chunks for ${(totalBytes / 1024).toFixed(1)} KB).`;
+    } catch (e) {
+      document.getElementById('send-log').textContent = `Error: ${e.message}`;
+    }
+  });
+
+  document.getElementById('btn-run-iframe').addEventListener('click', async () => {
+    const log = document.getElementById('send-log');
+    const prog = document.getElementById('send-progress');
+    const frame = document.getElementById('runner-frame');
+    try {
+      const { urls } = await buildUrls();
+      prog.max = urls.length;
+      prog.value = 0;
+
+      for (let i = 0; i < urls.length; i++) {
+        const res = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            window.removeEventListener('message', onMsg);
+            reject(new Error(`Timeout waiting for step ${i + 1}`));
+          }, 15000);
+          function onMsg(ev) {
+            if (ev.origin !== window.location.origin) return;
+            if (!ev.data || ev.data.source !== 'urlbridge') return;
+            clearTimeout(timer);
+            window.removeEventListener('message', onMsg);
+            resolve(ev.data);
+          }
+          window.addEventListener('message', onMsg);
+          frame.src = `${urls[i]}&_n=${i}_${Math.random().toString(36).slice(2, 6)}`;
+        });
+        prog.value = i + 1;
+        log.textContent = `Step ${i + 1}/${urls.length}: ${res.op || 'error'} — ${res.ok ? 'OK' : res.error}`;
+        if (!res.ok) {
+          outEl.textContent = JSON.stringify(res, null, 2);
+          outEl.className = 'err';
+          return;
+        }
+        outEl.textContent = JSON.stringify(res, null, 2);
+        outEl.className = 'ok';
+      }
+      await renderPreview();
+      log.textContent = `Done — ${urls.length} GET requests processed.`;
+    } catch (e) {
+      log.textContent = `Error: ${e.message}`;
+    }
+  });
+
+  document.getElementById('btn-clear-all').addEventListener('click', async () => {
+    await idbClear('uploads');
+    await idbClear('images');
+    await renderPreview();
+    document.getElementById('send-log').textContent = 'Cleared all IndexedDB data.';
+  });
+
+  handleQueryString();
+})();
+</script>
+</body>
+</html>
