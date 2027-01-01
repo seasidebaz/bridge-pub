@@ -140,8 +140,8 @@
   // 1. Add one entry per caller using SHA-256 hex digests ONLY (never plaintext tokens).
   //    Revoke a caller by deleting their line and committing.
   const AUTHORISED_TOKENS = {
-    // 'owner': 'paste-64-char-sha256-hex-digest-here',
-    // 'meep': 'paste-64-char-sha256-hex-digest-here',
+    'meep': 'df2d586f4e7a8d32baf274ec348ee5133302b6680a3015492a4efaf8ca78bce5',
+    'owner': '04cabd48ceda7b1b503ef43d5b1850679865c3882cfb3f95aa97c93233781dbe',
   };
   // 2. Allow-list of HTTPS relay origins permitted for internal POST via op=post (no trailing slash).
   const ALLOWED_RELAY_ORIGINS = [
