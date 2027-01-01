@@ -140,12 +140,11 @@
   // 1. Add one entry per caller using SHA-256 hex digests ONLY (never plaintext tokens).
   //    Revoke a caller by deleting their line and committing.
   const AUTHORISED_TOKENS = {
-    'meep': 'df2d586f4e7a8d32baf274ec348ee5133302b6680a3015492a4efaf8ca78bce5',
-    'owner': '04cabd48ceda7b1b503ef43d5b1850679865c3882cfb3f95aa97c93233781dbe',
+    'owner': '181003fc242f30e3e3c765bf7fac38495e46af63ab86a477edd89076e88999d4'
   };
   // 2. Allow-list of HTTPS relay origins permitted for internal POST via op=post (no trailing slash).
   const ALLOWED_RELAY_ORIGINS = [
-    // 'https://urlbridge-relay.your-subdomain.workers.dev'
+    'https://bridge-private.onrender.com'
   ];
   const MAX_CHUNK_LEN = 8000;
   const MAX_CHUNKS = 5000;
